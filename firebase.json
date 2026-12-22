@@ -1,0 +1,6 @@
+{
+  "functions": {"source":"functions","runtime":"nodejs22","ignore":["node_modules",".git","*.test.js","*.log"]},
+  "firestore":{"rules":"firestore.rules","indexes":"firestore.indexes.json"},
+  "hosting":{"public":"public","rewrites":[{"source":"/api/**","function":{"functionId":"guardian","region":"us-central1"}}]},
+  "emulators":{"firestore":{"port":8180},"auth":{"port":9099},"functions":{"port":5001},"hosting":{"port":5000}}
+}
