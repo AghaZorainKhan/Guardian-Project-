@@ -73,6 +73,6 @@ flutter build apk --debug
 flutter build ios --simulator --debug
 ```
 
-The APK is written to `build/app/outputs/flutter-apk/app-debug.apk`. The supplied APK targets ARM64. The optional manual GitHub Actions workflow **Guardian verification** checks both platforms after upload. Debug signing is for demonstrations. Store distribution requires production signing, privacy review and a hardened server.
+The APK is written to `build/app/outputs/flutter-apk/app-debug.apk`. The debug APK includes ARM64, ARMv7 and x86-64 libraries. Run **Guardian verification** under Actions for an Android APK and an iOS simulator archive. The workflow also runs on pushes to the verification branch. See the [three-minute demo](docs/DEMO.md). Debug signing is for demonstrations. Store distribution requires production signing, privacy review and a hardened server.
 
 Read [Project report and viva guide](docs/PROJECT.md) for architecture, course alignment, failure cases and test scenarios.
