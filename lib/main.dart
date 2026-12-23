@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'services.dart';
 import 'screens.dart';
 import 'cloud.dart';
+import 'live.dart';
 
 const ink = Color(0xff102d37),
     teal = Color(0xff007362),
@@ -173,12 +174,40 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
       reports = [];
       feedNote = '';
     });
+    live.sync();
     await loadCircle();
     if (page == 3) refresh();
   }
 
+  bool liveConnected = false;
+  bool circlePending = false, feedPending = false;
+  late final live = GuardianLive(
+    () {
+      if (!mounted || !visible) return;
+      if (cloudLoading) {
+        circlePending = true;
+      } else {
+        unawaited(loadCircle());
+      }
+    },
+    () {
+      if (!mounted || !visible || page != 3) return;
+      if (loading) {
+        feedPending = true;
+      } else {
+        unawaited(refresh());
+      }
+    },
+    (connected) {
+      if (mounted && liveConnected != connected) {
+        setState(() => liveConnected = connected);
+      }
+    },
+  );
+
   Future<void> loadCircle() async {
     if (!Cloud.active || cloudLoading) return;
+    circlePending = false;
     final id = Cloud.user!.uid;
     if (mounted) setState(() => cloudLoading = true);
     try {
@@ -201,6 +230,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
       cloudNote = 'Cloud refresh failed. Check network and retry.';
     } finally {
       if (mounted) setState(() => cloudLoading = false);
+      if (mounted && visible && circlePending) unawaited(loadCircle());
     }
   }
 
@@ -281,6 +311,9 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
             ),
           ],
         ),
+        Text(liveConnected
+            ? 'Live inbox connected'
+            : 'Live inbox offline • Checking periodically'),
         if (cloudLoading) const LinearProgressIndicator(),
         if (cloudNote.isNotEmpty) Text(cloudNote),
         if (inbox.isEmpty && !cloudLoading && cloudNote.isEmpty)
@@ -546,6 +579,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     clock = Timer.periodic(const Duration(seconds: 12), (_) => tick());
+    live.start();
     if (Cloud.pushReady) {
       foreground = FirebaseMessaging.onMessage.listen(receive);
       opened = FirebaseMessaging.onMessageOpenedApp.listen(receive);
@@ -564,6 +598,8 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    liveConnected = false;
+    live.dispose();
     clock?.cancel();
     foreground?.cancel();
     opened?.cancel();
@@ -576,6 +612,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     visible = state == AppLifecycleState.resumed;
+    live.resume(visible);
     if (visible) {
       tick();
       if (trip['background'] == true && !busy) beginTracking();
@@ -907,11 +944,13 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
 
   Future<void> refresh() async {
     if (host.isEmpty || loading) return;
+    feedPending = false;
     final origin = host;
+    final owner = Cloud.user?.uid;
     setState(() => loading = true);
     try {
       final data = await api('feed');
-      if (origin == host) {
+      if (origin == host && owner == Cloud.user?.uid) {
         reports = List<Json>.from(data['items']);
         feedNote = reports.isEmpty ? 'No recent reports.' : '';
       }
@@ -919,6 +958,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
       feedNote = 'Unable to refresh. Check your server.';
     } finally {
       if (mounted) setState(() => loading = false);
+      if (mounted && visible && page == 3 && feedPending) unawaited(refresh());
     }
   }
 

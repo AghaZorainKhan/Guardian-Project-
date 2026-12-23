@@ -89,9 +89,9 @@ Deno.serve(async (req) => {
           status,
           "Due " + date(data.due),
           point,
-          "Refresh to check for updates. Keep this link private.",
+          "Check the UTC time. Refresh manually if automatic updates stop. Keep this link private.",
         ].join("\n\n"),
-        { headers },
+        { headers: data.status === "active" ? { ...headers, Refresh: "15" } : headers },
       );
     }
     return reply(data);
