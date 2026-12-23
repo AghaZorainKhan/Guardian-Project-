@@ -1,3 +1,5 @@
+> Historical v2 instructions only. Guardian 3 uses [Supabase](SUPABASE.md). Do not deploy this legacy stack for v3.
+
 # Guardian 2.0 • Firebase setup
 
 The standard Android APK uses local mode. Building the cloud version requires an authorized Firebase project and separate client registration for each platform. The cloud server implements the same journey protocol as the local Python relay plus authenticated profiles, invitations and alerts. A signed-in verified user uses the cloud host automatically. The app never sends Firebase identity tokens to the editable local relay address.

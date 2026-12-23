@@ -130,6 +130,8 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
   int get pushCount => paired.where((p) => p['selected'] == true).length;
   String get link => trip['token'] == null || now >= trip['due'] + 1800
       ? ''
+      : trip['cloud'] == true
+      ? '${Cloud.endpoint}/watch?t=${trip["token"]}'
       : '${trip["origin"] ?? host}/#${trip["token"]}';
   Future<void> save() => widget.store.save('profile', {
     'people': people,
@@ -187,7 +189,13 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
       if (id != Cloud.user?.uid) return;
       paired = List<Json>.from(results.first['contacts']);
       following = List<Json>.from(results.first['following']);
-      inbox = List<Json>.from(results.last['items']);
+      final incoming = List<Json>.from(results.last['items']);
+      if (incoming.isNotEmpty &&
+          page != 2 &&
+          !inbox.any((a) => a['id'] == incoming.first['id'])) {
+        notice('Incoming SOS • Open Circle to check your inbox.');
+      }
+      inbox = incoming;
       cloudNote = '';
     } catch (_) {
       cloudNote = 'Cloud refresh failed. Check network and retry.';
@@ -252,7 +260,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
     if (!Cloud.active)
       panel([
         const Text(
-          'Verified members can pair accounts and receive SOS pushes.',
+          'Verified members can pair accounts and receive SOS inbox alerts.',
         ),
         button('Profile & sign-in', Icons.person_outline, account),
       ])
@@ -292,7 +300,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
       ]),
       panel([
         const Text(
-          'Push recipients',
+          'Paired recipients',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
         const Text(
@@ -415,7 +423,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
         '${r["inboxes"]} inboxes • ${r["queued"]} pushes queued. Delivery unconfirmed.',
       );
     } catch (_) {
-      notice('Push unconfirmed. Call or text contacts directly.');
+      notice('Alert unconfirmed. Call or text contacts directly.');
     }
   }
 
@@ -509,7 +517,12 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
     }
   }
 
+  int checked = 0;
   Future<void> tick() async {
+    if (visible && Cloud.active && now - checked >= 24) {
+      checked = now;
+      unawaited(loadCircle());
+    }
     if (trip.isEmpty || busy) return;
     if (trip['token'] != null && link.isEmpty) {
       await stopTracking();
@@ -533,7 +546,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     clock = Timer.periodic(const Duration(seconds: 12), (_) => tick());
-    if (Cloud.ready) {
+    if (Cloud.pushReady) {
       foreground = FirebaseMessaging.onMessage.listen(receive);
       opened = FirebaseMessaging.onMessageOpenedApp.listen(receive);
       FirebaseMessaging.instance.getInitialMessage().then((m) {
@@ -580,7 +593,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
 
   Future<void> settings() async {
     if (Cloud.active) {
-      notice('Using your verified Firebase network. Sign out for local mode.');
+      notice('Using your verified Supabase network. Sign out for local mode.');
       return;
     }
     final values = await fields(
@@ -1065,7 +1078,7 @@ class _HubState extends State<Hub> with WidgetsBindingObserver {
         Text(
           count + pushCount == 0
               ? 'Select a contact to set up SOS'
-              : '$count SMS • $pushCount push • 5s to cancel',
+              : '$count SMS • $pushCount paired • 5s to cancel',
           textAlign: TextAlign.center,
           style: const TextStyle(
             color: Colors.white,

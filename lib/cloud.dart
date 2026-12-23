@@ -2,35 +2,104 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:gotrue/gotrue.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'services.dart' show Json, Store;
 
+extension Member on User {
+  String get uid => id;
+  bool get emailVerified => emailConfirmedAt != null;
+  String? get displayName => userMetadata?['display_name']?.toString();
+}
+
+class SecureAuth extends GotrueAsyncStorage {
+  static const vault = FlutterSecureStorage();
+  @override
+  Future<String?> getItem({required String key}) => vault.read(key: key);
+  @override
+  Future<void> setItem({required String key, required String value}) =>
+      vault.write(key: key, value: value);
+  @override
+  Future<void> removeItem({required String key}) => vault.delete(key: key);
+}
+
+String? verificationHash(String value, {required bool recovery}) {
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      !uri.hasAuthority ||
+      uri.host.isEmpty ||
+      !uri.isAbsolute ||
+      uri.scheme != 'https' ||
+      uri.origin != Cloud.root ||
+      uri.path != '/auth/v1/verify' ||
+      uri.queryParameters['type'] != (recovery ? 'recovery' : 'signup')) {
+    return null;
+  }
+  return uri.queryParameters['token'];
+}
+
 class Cloud {
-  static bool ready = false;
-  static String get root =>
-      ready ? 'https://${Firebase.app().options.projectId}.web.app' : '';
-  static User? get user => ready ? FirebaseAuth.instance.currentUser : null;
+  static const root = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://cgmbnaxiohflmyijatai.supabase.co',
+  );
+  static const publicKey = String.fromEnvironment(
+    'SUPABASE_PUBLISHABLE_KEY',
+    defaultValue: 'sb_publishable_ypnNNtCvPEfa1vdNaIl4cg_61wRYzB7',
+  );
+  static const endpoint = '$root/functions/v1/guardian';
+  static bool ready = false, pushReady = false;
+  static late final GoTrueClient auth;
+  static User? get user => ready ? auth.currentUser : null;
   static bool get active => user?.emailVerified == true;
   static StreamSubscription<String>? renewal;
   static Future<void> init() async {
-    if (!const bool.fromEnvironment('GUARDIAN_FIREBASE')) return;
+    if (root.isEmpty || publicKey.isEmpty) return;
+    auth = GoTrueClient(
+      url: '$root/auth/v1',
+      headers: {'apikey': publicKey},
+      asyncStorage: SecureAuth(),
+    );
+    const key = 'guardian.session.$root';
+    auth.onAuthStateChange
+        .asyncMap((state) async {
+          if (state.session != null) {
+            await SecureAuth.vault.write(
+              key: key,
+              value: jsonEncode(state.session!.toJson()),
+            );
+          } else if (state.event == AuthChangeEvent.signedOut) {
+            await SecureAuth.vault.delete(key: key);
+          }
+        })
+        .listen((_) {}, onError: (Object e) {});
     try {
-      await Firebase.initializeApp().timeout(const Duration(seconds: 10));
-      ready = true;
-    } catch (_) {
-      ready = false;
+      final saved = await SecureAuth.vault.read(key: key);
+      if (saved != null) {
+        await auth.recoverSession(saved).timeout(const Duration(seconds: 8));
+      }
+    } catch (_) {}
+    ready = true;
+    if (const bool.fromEnvironment('GUARDIAN_FCM')) {
+      try {
+        await Firebase.initializeApp().timeout(const Duration(seconds: 10));
+        pushReady = true;
+      } catch (_) {}
     }
   }
 
   static Future<Json> call(String route, [Json data = const {}]) async {
     if (!active) throw StateError('Verify your email first.');
     // Never attach the ID token to a manually entered classroom relay.
-    final token = await user!.getIdToken().timeout(const Duration(seconds: 6));
-    final uri = Uri.parse('$root/api/$route');
+    final session = auth.currentSession!;
+    final token = session.isExpired
+        ? (await auth.refreshSession()).session!.accessToken
+        : session.accessToken;
+    final uri = Uri.parse('$endpoint/$route');
     final response = await http
         .post(
           uri,
@@ -50,7 +119,7 @@ class Cloud {
   static String? registration;
   static Future<void> restorePush(Store store) async {
     final id = user?.uid;
-    if (id == null) return;
+    if (!pushReady || id == null) return;
     final config = await store.read('push');
     if (user?.uid != id || config['uid'] != id) return;
     try {
@@ -120,10 +189,10 @@ class Cloud {
       } catch (_) {}
       try {
         // ignore: deprecated_member_use
-        await FirebaseMessaging.instance.deleteToken();
+        if (pushReady) await FirebaseMessaging.instance.deleteToken();
       } catch (_) {}
     }
-    await FirebaseAuth.instance.signOut();
+    await auth.signOut(scope: SignOutScope.local);
   }
 }
 
@@ -141,10 +210,12 @@ class _AccountState extends State<Account> {
       password = TextEditingController(),
       name = TextEditingController(text: Cloud.user?.displayName);
   late final local = TextEditingController(text: widget.localName);
-  bool register = false, working = false;
+  bool register = false, working = false, recover = false, confirm = false;
+  final code = TextEditingController();
   String status = '';
   @override
   void dispose() {
+    code.dispose();
     local.dispose();
     email.dispose();
     password.dispose();
@@ -159,8 +230,8 @@ class _AccountState extends State<Account> {
     });
     try {
       status = await action();
-    } on FirebaseAuthException catch (e) {
-      status = e.message ?? 'Authentication failed.';
+    } on AuthException catch (e) {
+      status = e.message;
     } catch (_) {
       status =
           'Could not connect. Check network, permissions and server setup.';
@@ -217,7 +288,7 @@ class _AccountState extends State<Account> {
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const Text(
-                  'This build has no Firebase connection. Your local circle, check-ins and SMS drafts still work. Cloud sign-in, invitations and push require the configured build.',
+                  'This build has no Supabase connection. Your local circle, check-ins and SMS drafts still work. Cloud sign-in, invitations and push require the configured build.',
                 ),
               ] else ...[
                 if (u == null || Cloud.active)
@@ -254,51 +325,109 @@ class _AccountState extends State<Account> {
                     autocorrect: false,
                     decoration: const InputDecoration(labelText: 'Password'),
                   ),
-                  action(register ? 'Create account' : 'Sign in', () async {
-                    final auth = FirebaseAuth.instance;
-                    if (register) {
-                      if (name.text.trim().isEmpty) return 'Enter your name.';
-                      final cred = await auth.createUserWithEmailAndPassword(
-                        email: email.text.trim(),
-                        password: password.text,
-                      );
+                  if (confirm || recover)
+                    TextField(
+                      controller: code,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Email code or verification link',
+                      ),
+                    ),
+                  action(
+                    recover
+                        ? 'Save new password'
+                        : confirm
+                        ? 'Verify code'
+                        : register
+                        ? 'Create account'
+                        : 'Sign in',
+                    () async {
+                      final auth = Cloud.auth;
+                      final address = email.text.trim();
+                      if (recover || confirm) {
+                        if (recover && password.text.length < 8) {
+                          return 'Enter at least 8 characters for your new password.';
+                        }
+                        final value = code.text.trim();
+                        final hash = verificationHash(value, recovery: recover);
+                        if (hash == null &&
+                            !RegExp(r'^\d{6,10}$').hasMatch(value)) {
+                          return 'Paste the original Guardian link or email code.';
+                        }
+                        final result = await auth.verifyOTP(
+                          email: hash == null ? address : null,
+                          token: hash == null ? value : null,
+                          tokenHash: hash,
+                          type: recover
+                              ? OtpType.recovery
+                              : hash == null
+                              ? OtpType.email
+                              : OtpType.signup,
+                        );
+                        if (result.user?.email?.toLowerCase() !=
+                            address.toLowerCase()) {
+                          await Cloud.logout();
+                          return 'Email does not match this account.';
+                        }
+                        if (recover) {
+                          await auth.updateUser(
+                            UserAttributes(password: password.text),
+                          );
+                        }
+                      } else if (register) {
+                        if (name.text.trim().isEmpty) return 'Enter your name.';
+                        final result = await auth.signUp(
+                          email: address,
+                          password: password.text,
+                          data: {'display_name': name.text.trim()},
+                        );
+                        password.clear();
+                        if (result.session == null) {
+                          confirm = true;
+                          return 'Copy the verification link from your email and paste it above, or enter the code.';
+                        }
+                      } else {
+                        await auth.signInWithPassword(
+                          email: address,
+                          password: password.text,
+                        );
+                      }
+                      code.clear();
                       password.clear();
-                      await cred.user!.updateDisplayName(name.text.trim());
-                      await cred.user!.sendEmailVerification();
-                      return 'Check your email, then refresh verification.';
-                    }
-                    final cred = await auth.signInWithEmailAndPassword(
-                      email: email.text.trim(),
-                      password: password.text,
-                    );
-                    password.clear();
-                    name.text = cred.user?.displayName ?? '';
-                    if (Cloud.active) await Cloud.call('profile');
-                    return 'Signed in.';
-                  }),
+                      register = confirm = recover = false;
+                      name.text = Cloud.user?.displayName ?? '';
+                      await Cloud.call('profile');
+                      return 'Signed in.';
+                    },
+                  ),
                   TextButton(
                     onPressed: working
                         ? null
                         : () => setState(() {
-                            register = !register;
+                            register = !(register || confirm || recover);
+                            confirm = recover = false;
                             status = '';
+                            code.clear();
                           }),
                     child: Text(
-                      register
-                          ? 'Already registered? Sign in'
+                      register || confirm || recover
+                          ? 'Back to sign in'
                           : 'Create an account',
                     ),
                   ),
-                  if (!register)
+                  if (!register && !recover && !confirm)
                     TextButton(
                       onPressed: working
                           ? null
                           : () => run(() async {
-                              await FirebaseAuth.instance
-                                  .sendPasswordResetEmail(
-                                    email: email.text.trim(),
-                                  );
-                              return 'Check your email for a reset link.';
+                              await Cloud.auth.resetPasswordForEmail(
+                                email.text.trim(),
+                              );
+                              password.clear();
+                              recover = true;
+                              return 'Enter a new password and paste the reset link or code from your email.';
                             }),
                       child: const Text('Reset password'),
                     ),
@@ -307,33 +436,30 @@ class _AccountState extends State<Account> {
                     const Text(
                       'Verify your email to activate your safety network.',
                     ),
-                    action('Refresh verification', () async {
-                      await u.reload();
-                      if (!Cloud.active) return 'Still awaiting confirmation.';
-                      await Cloud.user!.getIdToken(true);
-                      await Cloud.call('profile');
-                      return 'Verified.';
-                    }),
-                    action('Resend verification', () async {
-                      await u.sendEmailVerification();
-                      return 'Check your inbox.';
-                    }),
                   ] else ...[
                     action('Save name', () async {
                       if (name.text.trim().isEmpty) return 'Enter a name.';
-                      await u.updateDisplayName(name.text.trim());
-                      await Cloud.user!.getIdToken(true);
+                      await Cloud.auth.updateUser(
+                        UserAttributes(
+                          data: {'display_name': name.text.trim()},
+                        ),
+                      );
                       await Cloud.call('profile');
                       return 'Profile saved.';
                     }),
-                    action('Enable push on this phone', () async {
-                      await Cloud.notifications();
-                      await widget.store.save('push', {
-                        'uid': u.uid,
-                        'registration': Cloud.registration,
-                      });
-                      return 'Registered this phone for alerts.';
-                    }),
+                    if (!Cloud.pushReady)
+                      const Text(
+                        'Push is off in this build. Open Guardian to check your SOS inbox.',
+                      ),
+                    if (Cloud.pushReady)
+                      action('Enable push on this phone', () async {
+                        await Cloud.notifications();
+                        await widget.store.save('push', {
+                          'uid': u.uid,
+                          'registration': Cloud.registration,
+                        });
+                        return 'Registered this phone for alerts.';
+                      }),
                     const SizedBox(height: 14),
                     const Text(
                       'Only the last phone registered receives pushes. Your name and email are visible to paired contacts. Local SMS contacts and history stay on this device.',

@@ -1,4 +1,4 @@
-# Guardian 2.0 – Personal Safety Network
+# Guardian 3.0 – Personal Safety Network
 
 **MUET · Software Engineering · SW327 Mobile Application Development**
 
@@ -10,15 +10,15 @@ Flutter renders with test data. **Classroom prototype.** Do not rely on Guardian
 
 ## Choose a mode
 
-| Capability | Local build | Configured Firebase build |
+| Capability | Signed out | Signed in to Supabase |
 | --- | --- | --- |
 | Onboarding, dark mode, map, countdown, local contacts, check-in timer, history | Included | Included |
 | Invitations | SMS draft requesting consent | Also email-bound single-use pairing codes |
 | Profiles | Device display name | Also email verification, password reset and account name |
-| Live links, optional background updates and reports | Run the included Python relay | Firestore, Hosting and Cloud Functions |
-| SOS recipients | Manually confirmed text drafts | Also verified pairs with an in-app inbox and FCM |
+| Live links, optional background updates and reports | Run the included Python relay | Supabase Postgres and Edge Functions |
+| SOS recipients | Manually confirmed text drafts | Also verified pairs with an in-app inbox and optional FCM |
 
-The default APK runs locally. For Firebase build configuration, deployment, billing, retention and two-device testing read [Firebase setup](docs/FIREBASE.md). No cloud credentials or live hosted project are bundled.
+The default app starts in local mode. Sign in under Profile to use the [deployed Supabase backend](docs/SUPABASE.md). Only the client URL and publishable key are bundled. The default email service is limited to project team addresses. Device push needs separate credentials. The older Firebase backend is archived in Git history and the v2 files in this tree are unused by the current app.
 
 ## Quick tour
 
@@ -40,11 +40,11 @@ flutter devices
 flutter run
 ```
 
-In **Circle**, add a test mobile number. Edit, call or remove using the icons. Ticked contacts appear in the SOS composer. Tap **SOS**, let the countdown finish with no push recipients selected, check the message and select a person. Press Send in the system composer for each intended recipient. Close or discard the draft to demonstrate without sending. The app cannot confirm delivery. Use a physical phone with text service for this test.
+In **Circle**, add a test mobile number. Edit, call or remove using the icons. Ticked contacts appear in the SOS composer. Tap **SOS**, let the countdown finish with no paired recipients selected, check the message and select a person. Press Send in the system composer for each intended recipient. Close or discard the draft to demonstrate without sending. The app cannot confirm delivery. Use a physical phone with text service for this test.
 
 GPS is optional for SOS. If denied, the app still offers the message without coordinates. For a one-time position, use **Share current location**. Confirm there is a map link before sending. **Journey → Start local timer** needs no server. Grant notification permission and choose one minute for a demo. The app shows overdue check-ins on reopening. OS reminders can arrive late, be silenced or be lost on reboot. No automatic escalation occurs.
 
-## Connect two devices
+## Connect two devices without email accounts
 
 The included Python 3.10+ server needs no packages. Use a trusted classroom LAN and simulated data only. On Windows double-click **start-demo.cmd** or use PowerShell from the project directory.
 
@@ -66,6 +66,8 @@ On macOS or Linux run `HOST=0.0.0.0 python3 server/app.py`. Keep the terminal op
 dart analyze
 flutter test
 python3 -m unittest discover -s server
+npm --prefix supabase ci
+npm --prefix supabase test
 flutter build apk --debug
 # macOS with Xcode
 flutter build ios --simulator --debug

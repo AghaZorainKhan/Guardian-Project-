@@ -17,7 +17,7 @@ class _IntroductionState extends State<Introduction> {
     (
       Icons.shield_outlined,
       'Safety starts with your circle',
-      'Add people you trust. Tick local contacts for text drafts. Pair verified accounts separately for push alerts.',
+      'Add people you trust. Tick local contacts for text drafts. Pair verified accounts separately for inbox alerts.',
     ),
     (
       Icons.timer_outlined,
@@ -246,7 +246,7 @@ class _CountdownState extends State<Countdown> with WidgetsBindingObserver {
         Text(
           widget.pushCount == 0
               ? 'Prepare text drafts. You still press Send.'
-              : 'Alert ${widget.pushCount} paired contacts by push with a recent location if available. SMS requires Send.',
+              : 'Alert ${widget.pushCount} paired contacts via their inbox with a recent location if available. SMS requires Send.',
         ),
       ],
     ),

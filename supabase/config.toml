@@ -1,0 +1,2 @@
+[functions.guardian]
+verify_jwt = false

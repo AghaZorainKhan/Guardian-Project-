@@ -19,7 +19,7 @@ MUET's [Software Engineering course scheme](https://sw.muet.edu.pk/syllabus.php)
 
 ## Components and responsibilities
 
-The Flutter interface owns the active screen and form state. The service layer handles the SQLite store, validation, notification scheduling, location acquisition and HTTP JSON calls. The local Python relay uses SQLite transactions. In verified account mode Firebase Hosting routes API calls to a Node.js function. The function verifies identity, enforces owner and pairing checks, and uses the Firestore Admin SDK. Direct client reads and writes are denied. Firebase Cloud Messaging sends a generic notification after an SOS is recorded in the selected recipients’ inboxes. A browser viewer reads journey state without receiving the credential for edits.
+The Flutter interface owns the active screen and form state. The service layer handles the SQLite store, validation, notification scheduling, location acquisition and HTTP JSON calls. The local Python relay uses SQLite transactions. The Supabase Edge Function verifies the session and confirmed email with Auth. It invokes a restricted PostgreSQL function for account, pairing and journey checks. Client roles cannot read private tables or invoke this function directly. The app checks the inbox about every 24 seconds while visible. Optional Firebase Cloud Messaging can send a generic notification after the inbox write. A browser viewer reads journey state without receiving the credential for edits.
 
 | Request | Inputs | Result |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ The Flutter interface owns the active screen and form state. The service layer h
 | POST /report | Public area and allowed category | Adds an unverified report |
 | POST /feed | Empty JSON object | Up to 50 latest reports within 24 hours |
 
-All timestamps are Unix seconds. The client requests a fresh fix about every 12 seconds while visible. With per-trip consent, a foreground location service on Android or Core Location background mode on iOS also streams fixes as the OS permits. The viewer polls every 10 seconds and flags updates older than a minute. GPS, network delays and OS scheduling affect freshness. The viewer's timestamp records server receipt. The link expires 30 minutes after the deadline, or 15 minutes after closure. The local relay purges expired records on subsequent requests. Cloud storage needs the TTL policies described in [Firebase setup](FIREBASE.md). No location trail is kept.
+All timestamps are Unix seconds. The client requests a fresh fix about every 12 seconds while visible. With per-trip consent, a foreground location service on Android or Core Location background mode on iOS also streams fixes as the OS permits. The cloud viewer displays the latest fix on refresh. The local viewer polls every 10 seconds and flags updates older than a minute. GPS, network delays and OS scheduling affect freshness. The viewer's timestamp records server receipt. The link expires 30 minutes after the deadline, or 15 minutes after closure. The local relay purges expired records on subsequent requests. A scheduled database job deletes expired records every 15 minutes. Only the latest fix is stored for an active trip. See [Supabase setup](SUPABASE.md).
 
 ## Version 2 extensions
 

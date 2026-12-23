@@ -64,3 +64,4 @@ firebase_options.dart
 *.pem
 *serviceAccount*.json
 *.local.json
+supabase/.temp/
