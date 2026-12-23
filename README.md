@@ -1,4 +1,4 @@
-# Guardian 3.0 – Personal Safety Network
+# Guardian 3.1 – Personal Safety Network
 
 **MUET · Software Engineering · SW327 Mobile Application Development**
 
